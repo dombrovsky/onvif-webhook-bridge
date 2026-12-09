@@ -34,13 +34,13 @@ foreach ($file in $files) {
     Copy-Item -LiteralPath (Join-Path $repository $file) -Destination $target
 }
 @'
-FROM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:0d99ebf1ccad15037b5c98c9fe8979d6b8dbac23812feae2277a0b277b5c5ffa AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.403-noble@sha256:212fe4cb74627d5adf9817a4088906ae3edff1bd853bb27565d4b46731efe61e AS build
 RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /source
 COPY . .
 RUN dotnet publish tests/OnvifWebhookBridge.NativeSmoke/OnvifWebhookBridge.NativeSmoke.csproj -c Release -r linux-x64 -o /app/publish
 RUN dotnet publish src/OnvifWebhookBridge/OnvifWebhookBridge.csproj -c Release -r linux-x64 -o /app/bridge
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble@sha256:da5846024d0008b48259b53a8953d39381fe5b7ec99ef1449ba4ba927f201490
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.14-noble@sha256:f87d6824cd56fa4ad117d06461e4eb0058f46a159872dbcc4a836a72efdd1bec
 WORKDIR /app
 COPY --from=build /app/publish/ ./
 COPY --from=build /app/bridge/ /bridge/
@@ -62,7 +62,7 @@ if ($CrossCompile) {
     docker build --platform linux/arm64 --target toolchain -t onvif-bridge-tests/toolchain:arm64 $repository
     if ($LASTEXITCODE -ne 0) { throw 'Cross toolchain build failed.' }
     $source = Get-Content $dockerfile -Raw
-    $source = $source.Replace('FROM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:0d99ebf1ccad15037b5c98c9fe8979d6b8dbac23812feae2277a0b277b5c5ffa AS build', 'FROM onvif-bridge-tests/toolchain:arm64 AS build')
+    $source = $source.Replace('FROM mcr.microsoft.com/dotnet/sdk:10.0.403-noble@sha256:212fe4cb74627d5adf9817a4088906ae3edff1bd853bb27565d4b46731efe61e AS build', 'FROM onvif-bridge-tests/toolchain:arm64 AS build')
     $source = $source.Replace('RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev && rm -rf /var/lib/apt/lists/*', '')
     Set-Content $dockerfile $source
 }

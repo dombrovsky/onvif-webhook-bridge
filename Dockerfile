@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 # CI uses native platform runners. Local amd64 builders can cross-link arm64,
 # then execute the resulting arm64 binary under explicitly labelled emulation.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:0d99ebf1ccad15037b5c98c9fe8979d6b8dbac23812feae2277a0b277b5c5ffa AS toolchain
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.403-noble@sha256:212fe4cb74627d5adf9817a4088906ae3edff1bd853bb27565d4b46731efe61e AS toolchain
 ARG TARGETARCH
 ARG BUILDARCH
 RUN test "$TARGETARCH" = amd64 || test "$TARGETARCH" = arm64
@@ -33,7 +33,7 @@ RUN dotnet publish src/OnvifWebhookBridge/OnvifWebhookBridge.csproj \
     --configuration Release --output /app/publish -a $TARGETARCH -p:StripSymbols=true -p:SourceRevisionId=$REVISION \
     && rm -f /app/publish/*.dbg
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble@sha256:da5846024d0008b48259b53a8953d39381fe5b7ec99ef1449ba4ba927f201490 AS final
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0.14-noble@sha256:f87d6824cd56fa4ad117d06461e4eb0058f46a159872dbcc4a836a72efdd1bec AS final
 ARG VERSION
 ARG REVISION
 LABEL org.opencontainers.image.version=$VERSION \
