@@ -216,7 +216,7 @@ const fieldDocumentation = {
   'HTTP method': 'GET sends a request without a JSON body. POST can send the configured literal JSON body. Either method can cause a real external action.',
   'Additional attempts (may duplicate effects)': 'Zero disables retries. One or two allows retries for transient failures within the job deadline. A retry can repeat an action already performed by the destination.',
   'Action URL': 'Full HTTP or HTTPS destination, for example https://destination.example/action. Sensitive URLs remain write-only after saving. Visible URLs are returned only to authenticated administrators. Never put credentials in a visible URL. Embedded username/password credentials are rejected.',
-  'HTTP headers': 'Optional custom request headers, stored write-only. Editing replaces the whole collection using name/value rows, for example X-Example and synthetic-value. Re-enter all required headers. Transport-controlled and duplicate header names are rejected.',
+  'HTTP headers': 'Optional custom request headers, stored write-only. Editing replaces the whole collection using name/value rows, for example X-Example and synthetic-value. Re-enter all required headers. Content-* headers are reserved; the bridge sets Content-Type to application/json for a POST JSON body. Other transport-controlled and duplicate header names are rejected.',
   'JSON body': 'Optional literal JSON sent with POST, stored masked. Enter valid JSON, without templates or expressions. Delete the mask to remove the stored body on Save.'
 };
 let fieldSequence = 0;
@@ -273,9 +273,16 @@ function secret(parent, label, present, kind = 'password', required = false, cre
     const add = () => {
       if (rows.length >= 32) return;
       const row = node('div', undefined, listing); row.className = 'header-row';
-      const name = input(row, 'Header name', '', 'text', false, 'Exact HTTP header name, for example X-Example. Transport-controlled headers and duplicate names are rejected. Maximum 32 headers.');
+      const name = input(row, 'Header name', '', 'text', false, 'Exact HTTP header name, for example X-Example. Content-* headers are reserved; the bridge sets Content-Type for POST JSON. Other transport-controlled headers and duplicate names are rejected. Maximum 32 headers.');
       const content = input(row, 'Header value', '', 'password', false, 'Replacement value for this header; empty values are allowed. Stored header values are never read back. All rows replace the entire collection on Save.');
-      const item = { row, name, content }; rows.push(item);
+      const error = node('p', 'Content-* headers are reserved. The bridge sets Content-Type to application/json for a POST JSON body.', name.parentElement);
+      error.className = 'warning'; error.hidden = true;
+      const validate = () => {
+        const reserved = !maskedHeaders && /^content-/i.test(name.value);
+        name.setCustomValidity(reserved ? error.textContent : ''); error.hidden = !reserved;
+      };
+      name.addEventListener('input', validate);
+      const item = { row, name, content, validate }; rows.push(item);
       for (const control of [name, content]) unmaskOnEdit(control, () => maskedHeaders, () => begin(control));
       button('Remove header', row, () => { begin(); rows.splice(rows.indexOf(item), 1); row.remove(); update(); });
     };
@@ -296,7 +303,10 @@ function secret(parent, label, present, kind = 'password', required = false, cre
     ? maskedHeaders ? 0 : rows.some(r => r.name.value || r.content.value) ? 1 : present ? 2 : 0
     : present && value.value === (initial || mask) ? 0 : value.value ? 1 : present ? 2 : 0;
   const update = () => {
-    for (const item of rows) item.name.required = !maskedHeaders && Boolean(item.name.value || item.content.value);
+    for (const item of rows) {
+      item.name.required = !maskedHeaders && Boolean(item.name.value || item.content.value);
+      item.validate();
+    }
   };
   update();
   const read = () => {
