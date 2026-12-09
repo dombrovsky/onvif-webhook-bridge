@@ -244,7 +244,7 @@ async function waitFor(fn, label) { const end = Date.now()+25000; while (Date.no
     const headerGroup=page.getByRole('group',{name:'HTTP headers',exact:true});
     const headerName=headerGroup.getByLabel('Header name',{exact:true}).first();
     await headerName.fill('cOnTeNt-TyPe');
-    await headerGroup.getByText('Content-* headers are reserved. The bridge sets Content-Type to application/json for a POST JSON body.',{exact:true}).waitFor();
+    await headerName.locator('..').getByText('Content-* headers are reserved. The bridge sets Content-Type to application/json for a POST JSON body.',{exact:true}).waitFor();
     const writesBeforeReservedSave=secretWrites.length;
     await page.getByRole('button',{name:'Save',exact:true}).click();
     assert.equal(secretWrites.length,writesBeforeReservedSave);
