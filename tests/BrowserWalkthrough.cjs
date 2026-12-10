@@ -241,6 +241,16 @@ async function waitFor(fn, label) { const end = Date.now()+25000; while (Date.no
     await verifyActionSpacing();
     await page.getByText('Advanced matching & delivery',{exact:true}).evaluate(e=>e.parentElement.open=true);
     await operation('HTTP headers',1,'[{"name":"X-Synthetic","value":"synthetic-browser-token"},{"name":"X-Empty-Synthetic","value":""}]');
+    const headerGroup=page.getByRole('group',{name:'HTTP headers',exact:true});
+    const headerName=headerGroup.getByLabel('Header name',{exact:true}).first();
+    await headerName.fill('cOnTeNt-TyPe');
+    await headerName.locator('..').getByText('Content-* headers are reserved. The bridge sets Content-Type to application/json for a POST JSON body.',{exact:true}).waitFor();
+    const writesBeforeReservedSave=secretWrites.length;
+    await page.getByRole('button',{name:'Save',exact:true}).click();
+    assert.equal(secretWrites.length,writesBeforeReservedSave);
+    assert(await headerName.evaluate(e=>!e.validity.valid));
+    await headerName.fill('X-Synthetic');
+    assert(await headerName.evaluate(e=>e.validity.valid));
     await operation('JSON body',1,'{invalid-synthetic-json'); await page.getByRole('button',{name:'Save',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'The POST body must be valid literal JSON.'}).waitFor();
     await operation('JSON body',1,'{"synthetic":true}'); await verifyFieldHelp();

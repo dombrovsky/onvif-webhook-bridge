@@ -136,6 +136,12 @@ namespace OnvifWebhookBridge.Web
             app.MapPut("/api/rules/{id}", async (HttpContext c, ConfigurationStore store, string id) =>
             {
                 var edit = await Body<RuleRequest>(c);
+                if (edit.Headers is { Operation: SecretOperation.Replace, Value: { } headers } &&
+                    headers.Any(header => header?.Name?.StartsWith("Content-", StringComparison.OrdinalIgnoreCase) == true))
+                {
+                    await Error(c, 400, "ReservedHeader", "Content-* headers are reserved. The bridge sets Content-Type to application/json for a POST JSON body.");
+                    return;
+                }
                 var view = store.Read();
                 await Json(c, new RevisionView(store.Save(edit.Revision, view.Cameras.Select(Camera),
                     view.Rules.Where(x => x.Match.Id != id).Select(Rule).Append(edit.Edit(id)))));

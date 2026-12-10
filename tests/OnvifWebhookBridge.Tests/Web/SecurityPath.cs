@@ -148,6 +148,16 @@ namespace OnvifWebhookBridge.Tests.Web
             {
                 Check(self.StatusCode == HttpStatusCode.BadRequest, "SelfCameraRejected");
             }
+            using (var reserved = await Send(client, "PUT", "/api/rules/synthetic-rule", new RuleRequest(1, "Synthetic", "synthetic", "Synthetic/Topic",
+                Method: "POST", Url: new(SecretOperation.Replace, "https://destination.example/action"),
+                Headers: new(SecretOperation.Replace, [new("cOnTeNt-TyPe", "synthetic-header-secret")]),
+                JsonBody: new(SecretOperation.Replace, "{\"body\":\"test\"}")), session.Cookie, session.Csrf, origin))
+            {
+                var error = await reserved.Content.ReadAsStringAsync(token);
+                Check(reserved.StatusCode == HttpStatusCode.BadRequest && error.Contains("ReservedHeader", StringComparison.Ordinal) &&
+                    error.Contains("Content-*", StringComparison.Ordinal) && !error.Contains("synthetic-header-secret", StringComparison.Ordinal), "ReservedHeaderValidation");
+                Check(app.Services.GetRequiredService<ConfigurationStore>().Read().Revision == 1, "ReservedHeaderDoesNotSave");
+            }
             using (var rule = await Send(client, "PUT", "/api/rules/synthetic-rule", new RuleRequest(1, "Synthetic", "synthetic", "Synthetic/Topic",
                 Url: new(SecretOperation.Replace, "https://destination.example/action"),
                 Headers: new(SecretOperation.Replace, [new("X-Synthetic", "synthetic-header-secret")])), session.Cookie, session.Csrf, origin))
