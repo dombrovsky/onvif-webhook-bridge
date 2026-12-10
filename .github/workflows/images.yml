@@ -114,3 +114,23 @@ jobs:
         if: failure()
         run: |
           echo 'Release incomplete. Check the failed step, any reserved tag/draft, both registries and stable latest aliases. Never overwrite an existing version. See docs/DEPLOYMENT.md#recovering-a-failed-release.' >> "$GITHUB_STEP_SUMMARY"
+
+  sync-docker-hub-overview:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # Use the overview from main at dispatch, even when releasing an older revision.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Update Docker Hub overview
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_OVERVIEW_TOKEN || secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ vars.DOCKERHUB_NAMESPACE }}/onvif-webhook-bridge
+          readme-filepath: docs/DOCKER_HUB.md

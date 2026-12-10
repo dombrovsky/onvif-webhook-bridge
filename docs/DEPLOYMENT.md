@@ -1,6 +1,6 @@
 # Container deployment
 
-This guide describes current `main` source; published prereleases may predate its implementation contracts. Install the published Docker Hub image using the [README Quick start](../README.md#quick-start). No checkout or build is required. The examples default to `latest`, which is not published yet; pulls will fail until the first stable release. The application is one .NET 10 NativeAOT process with embedded browser files and SQLite; it has no default password. Camera connections and webhook rules are configured **in the browser**, not through container environment variables.
+This guide describes current `main` source; published prereleases may predate its implementation contracts. Install the published Docker Hub image using the [README Quick start](../README.md#quick-start). No checkout or build is required. The examples default to `latest`, which tracks stable releases. The application is one .NET 10 NativeAOT process with embedded browser files and SQLite; it has no default password. Camera connections and webhook rules are configured **in the browser**, not through container environment variables.
 
 ## First start
 
@@ -153,7 +153,7 @@ Compose reads interpolation values from the shell or local `.env` (shell wins). 
 
 | Compose variable | Default | Status and valid values / interaction |
 | --- | --- | --- |
-| `ONVIF_IMAGE` | `dombrovskyi/onvif-webhook-bridge:latest` | Optional image reference; use a verified version or `repository@sha256:…` digest. GHCR alternative: `ghcr.io/dombrovsky/onvif-webhook-bridge:latest`. Version tags omit `v`. After the first stable release, `dombrovskyi/onvif-webhook-bridge:latest` or `ghcr.io/dombrovsky/onvif-webhook-bridge:latest` tracks stable releases. No `latest` exists yet; prereleases never create/update it. |
+| `ONVIF_IMAGE` | `dombrovskyi/onvif-webhook-bridge:latest` | Optional image reference; use a verified version or `repository@sha256:…` digest. GHCR alternative: `ghcr.io/dombrovsky/onvif-webhook-bridge:latest`. Version tags omit `v`. In both registries, `latest` tracks stable releases. Prereleases never create or update it. |
 | `ONVIF_ADMIN_USERNAME` | `admin` | Bootstrap/reset only; nonblank, maximum 256 UTF-16 units. Compose passes this into the application. |
 | `ONVIF_BOOTSTRAP_VOLUME` | `onvif-bridge-bootstrap` | Optional external Docker volume name; must already contain `administrator-password`, created as above. Use a distinct name for each independent installation. |
 | `ONVIF_BIND_ADDRESS` | `127.0.0.1` | Optional host bind address; retain loopback for tunnels. LAN/all-interface binds require deliberate HTTPS/network configuration. |

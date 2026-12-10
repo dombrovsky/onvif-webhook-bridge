@@ -434,6 +434,7 @@ hardware evidence.
 
 ## Docker Hub overview
 
-[DOCKER_HUB.md](DOCKER_HUB.md) is the checked-in Docker Hub overview. After review and
-merge, a maintainer can copy it to Docker Hub's overview editor; publishing an image
-does not synchronize that text. Keep it aligned with the README using synthetic data.
+[DOCKER_HUB.md](DOCKER_HUB.md) is the source for the Docker Hub overview. Keep image
+references and installation guidance consistent with the README. The
+[Release workflow](RELEASING.md#docker-hub-overview) publishes the overview after
+successful image publication.
