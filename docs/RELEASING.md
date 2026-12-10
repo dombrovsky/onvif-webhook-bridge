@@ -22,7 +22,7 @@ Version changes go through a small reviewed PR. The release workflow reads the p
 5. Allow `GITHUB_TOKEN` to read contents for verification, and write contents/packages in the publisher. No PAT is required. If a GHCR package already exists, link it to this repository and grant this repository's Actions access. Private packages/images require authorized pulls; do not make the repository or package public as a side effect of setup.
 6. Create a GitHub environment named **`release`**, limited to `main`. Optionally require a reviewer approval (subject to the repository's GitHub plan). Approval occurs after the full verification gate and before publication. Do not add camera/destination credentials to release jobs. The publisher's `contents: write` permission is needed to create the exact-commit tag and draft/final Release; `packages: write` is used for GHCR.
 
-Actions are official actions pinned to existing reviewed commit SHAs. The publisher installs the distribution's Skopeo package to copy an OCI layout without rebuilding. Authentication comes from the login actions' ephemeral Docker configuration; credentials are never command arguments or release assets. Login post-steps remove that configuration.
+Actions are pinned to reviewed commit SHAs. The publisher installs the distribution's Skopeo package to copy an OCI layout without rebuilding. Authentication comes from the login actions' ephemeral Docker configuration; credentials are never command arguments or release assets. Login post-steps remove that configuration.
 
 ## GitHub UI procedure
 
@@ -40,6 +40,23 @@ After completing the repository and registry setup:
 | Stable | `0.1.0` | empty | `0.1.0` | `v0.1.0`, stable | `0.1.0`, then `latest` |
 
 For the next development series, bump the prefix (for example to `0.2.0`) and set the suffix to `rc.$(RcNumber)` so subsequent publications are prereleases. Clear the suffix only when preparing a stable release. Candidate runs can reuse the same merged SHA; stable releases require the merged empty-suffix change. The release workflow creates no automatic version-bump commit or PR. Use the normal main-branch CI before release; the release also repeats that same reusable gate with the chosen immutable SHA and source version.
+
+## Docker Hub overview
+
+After the publisher succeeds, the Release workflow updates the Docker Hub overview
+from [DOCKER_HUB.md](DOCKER_HUB.md) on `main` at dispatch. Merge overview changes
+before dispatching a release. Both stable and prerelease runs sync this text.
+
+The overview job uses `DOCKERHUB_USERNAME` and defaults to `DOCKERHUB_TOKEN`.
+If Docker Hub rejects the publishing token for repository metadata updates, set
+the repository Actions secret `DOCKERHUB_OVERVIEW_TOKEN` for the same account.
+The [overview action](https://github.com/peter-evans/dockerhub-description) documents
+a personal access token with read/write/delete scope and repository Admin access
+for organization repositories.
+
+If only the overview job fails after the publisher succeeded, fix the reported
+credentials or service issue and rerun the failed job. The images and GitHub
+Release are already published.
 
 ## Local version and image labels
 
@@ -64,7 +81,7 @@ Standalone binary downloads are deferred: Docker remains the supported runtime c
 
 ## Recovering a failed release
 
-Inspect the first failed step, the workflow summary, preserved `release-evidence`, the GitHub tag/draft, and **both registries**. A failed workflow is not a successful release even if one version tag is visible in a registry. Do not advertise a draft or manually finalize it after a failed verification.
+Inspect the first failed step, the workflow summary, preserved `release-evidence`, the GitHub tag/draft, and **both registries**. A failed publisher is incomplete even if one version tag is visible in a registry. Do not advertise a draft or manually finalize it after a failed verification.
 
 - **Before tag reservation:** after fixing setup/transient errors, rerun using the same version/revision if no tag, draft, or registry version exists. Verification is rerun; expired CI artifacts cannot be silently substituted.
 - **After tag reservation or any publication:** the version is consumed. Keep its tag/draft/evidence; never move/recreate the tag, overwrite assets/images or use a rerun to repair it. For a failed candidate, start a new workflow run for the desired protected-main revision to obtain a fresh counter; reruns retain the consumed number. For a failed stable version, merge a new unused patch version before dispatch. Existing tags, drafts or registry versions cause preflight to reject reuse, including same-commit retries.

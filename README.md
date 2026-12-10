@@ -65,8 +65,6 @@ For multiple independent installations, use distinct container names, data volum
 
 For GHCR, replace the image in both commands with `ghcr.io/dombrovsky/onvif-webhook-bridge:latest`. For Compose, see the [Compose example and configuration reference](docs/DEPLOYMENT.md#docker-compose-alternative), plus [upgrades and recovery](docs/DEPLOYMENT.md#storage-backup-upgrades-and-recovery). Local builds are covered in [development](docs/DEVELOPMENT.md#local-container-builds).
 
-**Release availability:** `latest` is not published yet, so these commands will fail to pull until the first stable release is published. The release workflow creates/updates `latest` in both registries only for non-prerelease releases.
-
 ### Forward your first event
 
 1. In **Cameras**, choose **Add camera**, enter its ONVIF device-service URL and credentials, and enable the connection. **Test connectivity** checks reachability; wait for subscription status separately.
