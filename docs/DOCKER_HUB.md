@@ -37,7 +37,7 @@ The service runs as UID/GID **1654:1654** with a read-only root filesystem. Dock
 
 ## Versions and upgrades
 
-Pin a version tag (without `v`) or a digest. GHCR alternative: `ghcr.io/dombrovsky/onvif-webhook-bridge:latest`. Replace the image in both commands to select another registry/version. `latest` selects the current stable image. It is not published yet, so the installation commands will fail to pull until the first stable release. Prereleases never create or update it.
+Pin a version tag (without `v`) or a digest. GHCR alternative: `ghcr.io/dombrovsky/onvif-webhook-bridge:latest`. Replace the image in both commands to select another registry/version. `latest` selects the current stable image. Prereleases never create or update it.
 
 Stop and securely back up the complete data volume before upgrading. Pull the chosen image, remove only the stopped container, then repeat the startup command with the new image and the **same volume names**. Verify health, login, Overview version and saved configuration. [Full Docker run/Compose upgrade, backup and recovery procedures](https://github.com/dombrovsky/onvif-webhook-bridge/blob/main/docs/DEPLOYMENT.md#storage-backup-upgrades-and-recovery).
 
