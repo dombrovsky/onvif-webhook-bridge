@@ -45,7 +45,8 @@ namespace OnvifWebhookBridge.Onvif
         internal static bool RebootConfirmationMatches(string cameraName, string confirmation) =>
             string.Equals(cameraName, confirmation, StringComparison.Ordinal);
 
-        internal static async Task<Web.RebootView> Reboot(CameraConfiguration camera, CancellationToken token)
+        internal static async Task<Web.RebootView> Reboot(CameraConfiguration camera, Func<bool> configurationIsCurrent,
+            CancellationToken token)
         {
             var authentication = new OnvifAuthenticationSettings(string.IsNullOrEmpty(camera.Username)
                 ? DigestAuthentication.None : DigestAuthentication.HttpDigest | DigestAuthentication.WsUsernameToken);
@@ -59,7 +60,7 @@ namespace OnvifWebhookBridge.Onvif
             };
             using var client = new SharpOnvifClient.DeviceMgmt.DeviceClient(camera.Endpoint, settings);
             using var abort = token.Register(client.Dispose);
-            return await RebootExecutor.Run(ct => client.SystemRebootAsync(ct), token, TimeSpan.FromSeconds(10));
+            return await RebootExecutor.Run(ct => client.SystemRebootAsync(ct), configurationIsCurrent, token, TimeSpan.FromSeconds(10));
         }
 
         public async Task Run(CameraConfiguration camera, Action<CameraStatus> report, CancellationToken token)
@@ -91,10 +92,7 @@ namespace OnvifWebhookBridge.Onvif
                         State("Connecting");
                         operation = "GetServices";
                         await Call(client.GetServicesAsync(), client, token, 10);
-                        status = status with
-                        {
-                            LastContact = clock.GetUtcNow()
-                        };
+                        status = CameraStatusTransitions.DiscoveryContact(status, clock.GetUtcNow());
                         report(status);
                         if (pendingCleanup is not null)
                         {
@@ -127,11 +125,10 @@ namespace OnvifWebhookBridge.Onvif
                         var leaseStarted = began;
                         var sessionStarted = began;
                         pipeline.ResetEpoch(camera);
-                        status = status with
+                        status = CameraStatusTransitions.GeneralContact(status with
                         {
-                            Epoch = status.Epoch + 1,
-                            LastContact = clock.GetUtcNow()
-                        };
+                            Epoch = status.Epoch + 1
+                        }, clock.GetUtcNow());
                         State("Subscribed");
                         while (!token.IsCancellationRequested && pipeline.IsCurrentCamera(camera))
                         {
@@ -150,10 +147,7 @@ namespace OnvifWebhookBridge.Onvif
                                 lease = SubscriptionTiming.Lease(renewed.CurrentTime, renewed.TerminationTime);
                                 leaseStarted = began;
                                 remaining = lease - clock.GetElapsedTime(leaseStarted).TotalSeconds;
-                                status = status with
-                                {
-                                    LastContact = clock.GetUtcNow()
-                                };
+                                status = CameraStatusTransitions.GeneralContact(status, clock.GetUtcNow());
                                 report(status);
                                 // A short lease cannot accommodate a long poll with transport headroom.
                                 if (remaining <= 20)
@@ -166,12 +160,7 @@ namespace OnvifWebhookBridge.Onvif
                             operation = "PullMessages";
                             var batch = await Call(client.PullPointPullMessagesAsync(address, timeout, 100), client, token,
                                 Math.Min(timeout + 10, remaining));
-                            status = status with
-                            {
-                                LastContact = clock.GetUtcNow()
-                                ,
-                                LastEventContact = clock.GetUtcNow()
-                            };
+                            status = CameraStatusTransitions.EventChannelContact(status, clock.GetUtcNow());
                             foreach (var notification in batch.NotificationMessage ?? [])
                             {
                                 var received = clock.GetUtcNow();

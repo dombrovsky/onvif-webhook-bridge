@@ -214,16 +214,28 @@ namespace OnvifWebhookBridge.Web
                 }
                 finally { connectivity.Release(); }
             });
-            app.MapPost("/api/cameras/{id}/reboot", async (HttpContext c, CameraPipeline pipeline, string id) =>
+            app.MapPost("/api/cameras/{id}/reboot", async (HttpContext c, CameraPipeline pipeline, ConfigurationStore store, string id) =>
             {
+                var request = await Body<RebootRequest>(c);
+                var configured = store.Read();
+                if (configured.Revision != request.Revision)
+                {
+                    await Error(c, 409, "RevisionConflict", "Configuration changed. Read it again and confirm the current camera.");
+                    return;
+                }
+                var cameraView = configured.Cameras.SingleOrDefault(x => x.Id == id);
                 var camera = pipeline.Cameras.SingleOrDefault(x => x.Id == id);
-                if (camera is null)
+                if (cameraView is null || camera is null)
                 {
                     c.Response.StatusCode = 404;
                     return;
                 }
-                var request = await Body<RebootRequest>(c);
-                if (!CameraSubscriptionWorker.RebootConfirmationMatches(camera.Name, request.ConfirmCameraName))
+                if (camera.Name != cameraView.Name || camera.Endpoint != cameraView.Endpoint)
+                {
+                    await Error(c, 409, "RevisionConflict", "Camera configuration is changing. Read it again and retry confirmation.");
+                    return;
+                }
+                if (!CameraSubscriptionWorker.RebootConfirmationMatches(cameraView.Name, request.ConfirmCameraName))
                 {
                     await Error(c, 400, "ConfirmationMismatch", "Type the camera name exactly to confirm this reboot.");
                     return;
@@ -235,7 +247,20 @@ namespace OnvifWebhookBridge.Web
                 }
                 try
                 {
-                    await Json(c, await CameraSubscriptionWorker.Reboot(camera, c.RequestAborted));
+                    var current = store.Read();
+                    if (current.Revision != request.Revision)
+                    {
+                        await Error(c, 409, "RevisionConflict", "Configuration changed. Read it again and confirm the current camera.");
+                        return;
+                    }
+                    var result = await CameraSubscriptionWorker.Reboot(camera,
+                        () => store.Read().Revision == request.Revision && pipeline.IsCurrentCamera(camera), c.RequestAborted);
+                    if (result.Outcome == "stale")
+                    {
+                        await Error(c, 409, "RevisionConflict", "Configuration changed before reboot submission. No reboot was sent.");
+                        return;
+                    }
+                    await Json(c, result);
                 }
                 finally { connectivity.Release(); }
             });

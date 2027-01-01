@@ -119,19 +119,24 @@ namespace OnvifWebhookBridge.Tests.Web
                 Check(save.StatusCode == HttpStatusCode.OK, "CameraCreate");
             }
             using (var unauthenticatedReboot = await Send(client, "POST", "/api/cameras/synthetic/reboot",
-                new RebootRequest("<script>synthetic</script>"), origin: origin))
+                new RebootRequest(1, "<script>synthetic</script>"), origin: origin))
             {
                 Check(unauthenticatedReboot.StatusCode == HttpStatusCode.Unauthorized, "RebootRequiresAdministrator");
             }
             using (var csrfRejectedReboot = await Send(client, "POST", "/api/cameras/synthetic/reboot",
-                new RebootRequest("<script>synthetic</script>"), session.Cookie, csrf: null, origin: origin))
+                new RebootRequest(1, "<script>synthetic</script>"), session.Cookie, csrf: null, origin: origin))
             {
                 Check(csrfRejectedReboot.StatusCode == HttpStatusCode.Forbidden, "RebootRequiresCsrf");
             }
             using (var wrongConfirmation = await Send(client, "POST", "/api/cameras/synthetic/reboot",
-                new RebootRequest("wrong synthetic camera name"), session.Cookie, session.Csrf, origin))
+                new RebootRequest(1, "wrong synthetic camera name"), session.Cookie, session.Csrf, origin))
             {
                 Check(wrongConfirmation.StatusCode == HttpStatusCode.BadRequest, "RebootRequiresExactCameraName");
+            }
+            using (var staleConfirmation = await Send(client, "POST", "/api/cameras/synthetic/reboot",
+                new RebootRequest(0, "<script>synthetic</script>"), session.Cookie, session.Csrf, origin))
+            {
+                Check(staleConfirmation.StatusCode == HttpStatusCode.Conflict, "RebootRequiresCurrentRevision");
             }
             using (var get = await Send(client, "GET", "/api/configuration", cookie: session.Cookie))
             {

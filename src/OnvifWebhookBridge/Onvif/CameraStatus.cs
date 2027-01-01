@@ -5,5 +5,5 @@ namespace OnvifWebhookBridge.Onvif
         DateTimeOffset? LastEvent = null, long Epoch = 0, int Failures = 0,
         DateTimeOffset? LastEventContact = null, DateTimeOffset? LastFailure = null,
         string? FailingOperation = null, int? FailureStatus = null, string? FailureSummary = null,
-        bool ActiveFailure = false);
+        bool ActiveFailure = false, DateTimeOffset? LastDiscoveryContact = null);
 }

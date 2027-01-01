@@ -56,6 +56,7 @@ namespace OnvifWebhookBridge.Tests.Onvif
             using var cancellation = new CancellationTokenSource();
             var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var pending = RebootExecutor.Run(_ => { Interlocked.Increment(ref calls); sent.SetResult(); return new TaskCompletionSource<SharpOnvifClient.DeviceMgmt.SystemRebootResponse>().Task; },
+                static () => true,
                 cancellation.Token, TimeSpan.FromSeconds(5));
             await sent.Task;
             cancellation.Cancel();
@@ -65,22 +66,39 @@ namespace OnvifWebhookBridge.Tests.Onvif
             using var alreadyCancelled = new CancellationTokenSource();
             alreadyCancelled.Cancel();
             var notSent = await RebootExecutor.Run(_ => { calls++; return Task.FromResult(new SharpOnvifClient.DeviceMgmt.SystemRebootResponse()); },
+                static () => true,
                 alreadyCancelled.Token, TimeSpan.FromSeconds(1));
             Assert.Equal("not-sent", notSent.Outcome);
             Assert.Equal(1, calls);
 
             var acknowledged = await RebootExecutor.Run(_ => Task.FromResult(new SharpOnvifClient.DeviceMgmt.SystemRebootResponse("Rebooting")),
+                static () => true,
                 default, TimeSpan.FromSeconds(1));
             Assert.Equal("acknowledged", acknowledged.Outcome);
             Assert.Contains("not verified", acknowledged.Message, StringComparison.OrdinalIgnoreCase);
 
             var fault = await RebootExecutor.Run(_ => Task.FromException<SharpOnvifClient.DeviceMgmt.SystemRebootResponse>(
-                new SharpOnvifCommon.Xml.SoapFaultException("synthetic fault")), default, TimeSpan.FromSeconds(1));
+                new SharpOnvifCommon.Xml.SoapFaultException("synthetic fault")), static () => true, default, TimeSpan.FromSeconds(1));
             Assert.Equal("rejected", fault.Outcome);
             var timeoutSource = new TaskCompletionSource<SharpOnvifClient.DeviceMgmt.SystemRebootResponse>();
-            var timeout = await RebootExecutor.Run(_ => timeoutSource.Task,
+            var timeout = await RebootExecutor.Run(_ => timeoutSource.Task, static () => true,
                 default, TimeSpan.FromMilliseconds(20));
             Assert.Equal("ambiguous", timeout.Outcome);
+
+            var lateFaultObserved = new TaskCompletionSource<SharpOnvifClient.DeviceMgmt.SystemRebootResponse>();
+            var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            RebootExecutor.ObserveLateFault(lateFaultObserved.Task, () => observed.TrySetResult());
+            var late = RebootExecutor.Run(_ => lateFaultObserved.Task, static () => true,
+                default, TimeSpan.FromMilliseconds(20));
+            Assert.Equal("ambiguous", (await late).Outcome);
+            lateFaultObserved.SetException(new InvalidOperationException("synthetic late fault"));
+            await observed.Task.WaitAsync(TimeSpan.FromSeconds(1));
+
+            var sends = 0;
+            var stale = await RebootExecutor.Run(_ => { sends++; return Task.FromResult(new SharpOnvifClient.DeviceMgmt.SystemRebootResponse()); },
+                static () => false, default, TimeSpan.FromSeconds(1));
+            Assert.Equal("stale", stale.Outcome);
+            Assert.Equal(0, sends);
         }
 
         [Fact]
@@ -95,6 +113,20 @@ namespace OnvifWebhookBridge.Tests.Onvif
             Assert.Equal(failed.LastFailure, recovered.LastFailure);
             Assert.Equal("CreatePullPointSubscription", recovered.FailingOperation);
             Assert.Equal("SOAP fault.", recovered.FailureSummary);
+        }
+
+        [Fact]
+        public void DiscoveryAndEventChannelContactRemainDistinctFromLegacyContact()
+        {
+            var initial = new CameraStatus("synthetic-camera");
+            var discovered = CameraStatusTransitions.DiscoveryContact(initial, DateTimeOffset.UnixEpoch);
+            var polled = CameraStatusTransitions.EventChannelContact(discovered, DateTimeOffset.UnixEpoch.AddMinutes(1));
+            Assert.Equal(DateTimeOffset.UnixEpoch, polled.LastDiscoveryContact);
+            Assert.Equal(DateTimeOffset.UnixEpoch.AddMinutes(1), polled.LastEventContact);
+            Assert.Equal(polled.LastEventContact, polled.LastContact);
+            var subscribed = CameraStatusTransitions.GeneralContact(discovered, DateTimeOffset.UnixEpoch.AddSeconds(30));
+            Assert.Equal(DateTimeOffset.UnixEpoch, subscribed.LastDiscoveryContact);
+            Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(30), subscribed.LastContact);
         }
 
         private sealed class FakeProbe(ProbeSubscription subscription) : IConnectivityProbeClient

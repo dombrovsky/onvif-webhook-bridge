@@ -89,13 +89,18 @@ namespace OnvifWebhookBridge.Onvif
     internal static class RebootExecutor
     {
         public static async Task<OnvifWebhookBridge.Web.RebootView> Run(
-            Func<CancellationToken, Task<SystemRebootResponse>> send, CancellationToken callerToken, TimeSpan timeout)
+            Func<CancellationToken, Task<SystemRebootResponse>> send, Func<bool> configurationIsCurrent,
+            CancellationToken callerToken, TimeSpan timeout)
         {
             if (callerToken.IsCancellationRequested)
                 return new("not-sent", "unknown", "The request was cancelled before submission.");
+            if (!configurationIsCurrent())
+                return new("stale", "unknown", "Configuration changed before submission; no reboot was sent.");
+            Task<SystemRebootResponse>? operation = null;
             try
             {
-                _ = await send(callerToken).WaitAsync(timeout, callerToken);
+                operation = send(callerToken);
+                _ = await operation.WaitAsync(timeout, callerToken);
                 return new("acknowledged", "unknown", "The camera acknowledged the request; reboot completion was not verified.");
             }
             catch (SharpOnvifCommon.Xml.SoapFaultException)
@@ -114,11 +119,44 @@ namespace OnvifWebhookBridge.Onvif
             {
                 return new("ambiguous", "unknown", "The outcome is unclear; no retry was made.");
             }
+            finally
+            {
+                if (operation is { IsFaulted: true } or { IsCompleted: false })
+                {
+                    ObserveLateFault(operation);
+                }
+            }
+        }
+
+        internal static void ObserveLateFault(Task operation, Action? observed = null)
+        {
+            _ = operation.ContinueWith(task =>
+            {
+                _ = task.Exception;
+                observed?.Invoke();
+            }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
     }
 
     internal static class CameraStatusTransitions
     {
+        public static CameraStatus DiscoveryContact(CameraStatus current, DateTimeOffset at) =>
+            current with
+            {
+                LastContact = at,
+                LastDiscoveryContact = at
+            };
+
+        public static CameraStatus GeneralContact(CameraStatus current, DateTimeOffset at) => current with { LastContact = at };
+
+        public static CameraStatus EventChannelContact(CameraStatus current, DateTimeOffset at) =>
+            current with
+            {
+                LastContact = at,
+                LastEventContact = at
+            };
+
         public static CameraStatus Failed(CameraStatus current, DateTimeOffset at, string operation, string summary) => current with
         {
             Failures = Math.Min(current.Failures + 1, 32),
