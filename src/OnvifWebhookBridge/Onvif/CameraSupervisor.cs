@@ -65,7 +65,8 @@ namespace OnvifWebhookBridge.Onvif
                         {
                             status[c.Id] = status.TryGetValue(c.Id, out var old) ? old with
                             {
-                                State = "Disabled"
+                                State = "Disabled",
+                                ActiveFailure = false
                             } : new(c.Id);
                         }
                     }

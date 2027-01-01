@@ -12,59 +12,19 @@ namespace OnvifWebhookBridge.Onvif
     public sealed class CameraSubscriptionWorker(CameraPipeline pipeline, EventNormalizer normalizer, TimeProvider clock,
         ILogger<CameraSubscriptionWorker> logger)
     {
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> LastLog = new(StringComparer.Ordinal);
-        internal static async Task<Web.ConnectivityView> TestConnectivity(CameraConfiguration camera, CancellationToken token)
+        private long lastFailureLogTimestamp = -1;
+        private static readonly HashSet<string> SafeFaultCodes = new(StringComparer.Ordinal)
+        {
+            "Sender", "Receiver", "VersionMismatch", "MustUnderstand", "ActionNotSupported", "ActionFailed",
+            "InvalidArgVal", "InvalidOperation", "ResourceUnknown", "UnableToCreatePullPointFault",
+            "PullMessagesFault", "TopicNotSupported", "NoCurrentMessageOnTopic", "NotAuthorized"
+        };
+
+        internal static Task<Web.ConnectivityView> TestConnectivity(CameraConfiguration camera, CancellationToken token)
         {
             var authentication = new OnvifAuthenticationSettings(string.IsNullOrEmpty(camera.Username)
                 ? DigestAuthentication.None : DigestAuthentication.HttpDigest | DigestAuthentication.WsUsernameToken);
-            using var client = new BoundedClient(camera, authentication);
-            using var abort = token.Register(client.Dispose);
-            string discovery = "failed";
-            string subscribe = "not run";
-            string poll = "not run";
-            string unsubscribe = "not run";
-            string? address = null;
-            try
-            {
-                await Call(client.GetServicesAsync(), client, token, 10);
-                discovery = "succeeded";
-                try
-                {
-                    var subscription = await Call(client.PullPointSubscribeAsync(120), client, token, 10);
-                    address = subscription.SubscriptionReference?.Address?.Value;
-                    if (string.IsNullOrWhiteSpace(address))
-                    {
-                        subscribe = "failed: missing subscription reference";
-                    }
-                    else
-                    {
-                        subscribe = "succeeded";
-                        try
-                        {
-                            _ = await Call(client.PullPointPullMessagesAsync(address, 1, 1), client, token, 12);
-                            poll = "succeeded";
-                        }
-                        catch (Exception e) { poll = SafeFailure(e); }
-                    }
-                }
-                catch (Exception e) { subscribe = SafeFailure(e); }
-            }
-            catch (Exception e) { discovery = SafeFailure(e); }
-            finally
-            {
-                if (address is not null)
-                {
-                    using var cleanup = new BoundedClient(camera, authentication);
-                    try
-                    {
-                        await Call(cleanup.PullPointUnsubscribeAsync(address), cleanup, CancellationToken.None, 3);
-                        unsubscribe = "succeeded";
-                    }
-                    catch (Exception e) { unsubscribe = SafeFailure(e); }
-                }
-            }
-            var reachable = discovery == "succeeded" && subscribe == "succeeded" && poll == "succeeded";
-            return new(reachable, reachable ? "Event-channel probe completed." : "One or more probe steps failed.", discovery, subscribe, poll, unsubscribe);
+            return ConnectivityProbe.Run(new ProbeClient(camera, authentication), token);
         }
 
         internal static string SafeFailure(Exception error) => error is TimeoutException or TaskCanceledException
@@ -78,8 +38,8 @@ namespace OnvifWebhookBridge.Onvif
             var code = fault.Fault?.Subcode ?? fault.Fault?.Code;
             if (string.IsNullOrWhiteSpace(code))
                 return "unknown";
-            var safe = new string(code.Where(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '_' or '-' or '.').Take(96).ToArray());
-            return safe.Length == 0 ? "unknown" : safe;
+            var localName = code[(code.LastIndexOf(':') + 1)..];
+            return SafeFaultCodes.Contains(localName) ? localName : "unknown";
         }
 
         internal static bool RebootConfirmationMatches(string cameraName, string confirmation) =>
@@ -99,27 +59,7 @@ namespace OnvifWebhookBridge.Onvif
             };
             using var client = new SharpOnvifClient.DeviceMgmt.DeviceClient(camera.Endpoint, settings);
             using var abort = token.Register(client.Dispose);
-            try
-            {
-                _ = await client.GetCapabilitiesAsync([SharpOnvifCommon.Onvif.CapabilityCategory.Device], token)
-                    .WaitAsync(TimeSpan.FromSeconds(10), token);
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                return new("ambiguous", "unknown", "Could not verify device capabilities; reboot was not sent.");
-            }
-            try
-            {
-                _ = await client.SystemRebootAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
-                return new("accepted", "unknown", "The camera accepted the reboot request; this response does not establish future support.");
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-            catch (Exception e)
-            {
-                return e.GetType().Name.Contains("Fault", StringComparison.OrdinalIgnoreCase)
-                    ? new("rejected", "unknown", "The camera rejected the reboot request.")
-                    : new("ambiguous", "unknown", "The reboot outcome is unclear; no automatic retry was made.");
-            }
+            return await RebootExecutor.Run(ct => client.SystemRebootAsync(ct), token, TimeSpan.FromSeconds(10));
         }
 
         public async Task Run(CameraConfiguration camera, Action<CameraStatus> report, CancellationToken token)
@@ -131,7 +71,8 @@ namespace OnvifWebhookBridge.Onvif
             {
                 status = status with
                 {
-                    State = state
+                    State = state,
+                    ActiveFailure = state == "Stopped" ? false : status.ActiveFailure
                 };
                 report(status);
             }
@@ -172,10 +113,8 @@ namespace OnvifWebhookBridge.Onvif
                         var began = clock.GetTimestamp();
                         var subscription = await Call(client.PullPointSubscribeAsync(120), client, token, 10);
                         address = subscription.SubscriptionReference?.Address?.Value;
-                        if (string.IsNullOrEmpty(address) || (subscription.SubscriptionReference?.ReferenceParameters?.Any?.Length ?? 0) > 0)
-                        {
-                            throw new InvalidOperationException("Unsupported subscription reference.");
-                        }
+                        address = SubscriptionReferenceValidator.Validate(address,
+                            subscription.SubscriptionReference?.ReferenceParameters?.Any?.Length ?? 0);
                         using var manager = new SubscriptionManagerClient(address, new OnvifClientSettings
                         {
                             Credentials = string.IsNullOrEmpty(camera.Username) ? null : new NetworkCredential(camera.Username, camera.Password),
@@ -245,12 +184,8 @@ namespace OnvifWebhookBridge.Onvif
                             // Empty responses still establish successful contact. Repeated early faults must retain backoff.
                             if (clock.GetElapsedTime(sessionStarted) >= TimeSpan.FromSeconds(30))
                             {
-                                var recovered = status.Failures > 0;
-                                status = status with
-                                {
-                                    Failures = 0,
-                                    FailureSummary = null
-                                };
+                                var recovered = status.ActiveFailure;
+                                status = CameraStatusTransitions.Recovered(status);
                                 if (recovered)
                                     logger.LogInformation("ONVIF recovery camera={CameraId} operation={Operation} outcome={Outcome}", camera.Id, operation, "event-poll-succeeded");
                             }
@@ -268,18 +203,13 @@ namespace OnvifWebhookBridge.Onvif
                     catch (Exception error)
                     {
                         BridgeMetrics.SubscriptionFailures.Add(1);
-                        status = status with
-                        {
-                            Failures = Math.Min(status.Failures + 1, 32),
-                            LastFailure = clock.GetUtcNow(),
-                            FailingOperation = operation,
-                            FailureStatus = null,
-                            FailureSummary = error is TimeoutException ? "Operation timed out." : error is SharpOnvifCommon.Xml.SoapFaultException
-                                ? "SOAP fault." : "ONVIF operation failed."
-                        };
+                        status = CameraStatusTransitions.Failed(status, clock.GetUtcNow(), operation,
+                            error is TimeoutException ? "Operation timed out." : error is SharpOnvifCommon.Xml.SoapFaultException
+                                ? "SOAP fault." : "ONVIF operation failed.");
                         var now = clock.GetTimestamp();
-                        if (LastLog.AddOrUpdate(camera.Id, now, (_, previous) =>
-                            clock.GetElapsedTime(previous, now) >= TimeSpan.FromMinutes(1) ? now : previous) == now)
+                        var previous = Interlocked.Read(ref lastFailureLogTimestamp);
+                        if ((previous < 0 || clock.GetElapsedTime(previous, now) >= TimeSpan.FromMinutes(1)) &&
+                            Interlocked.CompareExchange(ref lastFailureLogTimestamp, now, previous) == previous)
                         {
                             logger.LogWarning("ONVIF failure camera={CameraId} operation={Operation} status={HttpStatus} fault={SoapFault} category={Category}",
                                 camera.Id, operation, "unknown", SafeFaultCode(error), status.FailureSummary);
@@ -323,6 +253,40 @@ namespace OnvifWebhookBridge.Onvif
                 // at connection time, redirects/proxies are disabled and TLS validation is retained.
                 _settings.Transport = HttpActionDispatcher.CreateHandler();
             }
+        }
+
+        private sealed class ProbeClient(CameraConfiguration camera, OnvifAuthenticationSettings authentication) : IConnectivityProbeClient
+        {
+            private readonly BoundedClient client = new(camera, authentication);
+
+            public async Task Discover(CancellationToken token)
+            {
+                using var abort = token.Register(client.Dispose);
+                _ = await Call(client.GetServicesAsync(), client, token, 10);
+            }
+
+            public async Task<ProbeSubscription> Subscribe(CancellationToken token)
+            {
+                using var abort = token.Register(client.Dispose);
+                var result = await Call(client.PullPointSubscribeAsync(120), client, token, 10);
+                return new(result.SubscriptionReference?.Address?.Value,
+                    result.SubscriptionReference?.ReferenceParameters?.Any?.Length ?? 0);
+            }
+
+            public async Task Poll(string address, CancellationToken token)
+            {
+                using var abort = token.Register(client.Dispose);
+                _ = await Call(client.PullPointPullMessagesAsync(address, 1, 1), client, token, 12);
+            }
+
+            public async Task Unsubscribe(string address, CancellationToken token)
+            {
+                using var cleanup = new BoundedClient(camera, authentication);
+                using var abort = token.Register(cleanup.Dispose);
+                _ = await Call(cleanup.PullPointUnsubscribeAsync(address), cleanup, token, 3);
+            }
+
+            public void Dispose() => client.Dispose();
         }
 
         private static async Task<T> Call<T>(Task<T> operation, IDisposable client, CancellationToken token, double seconds)

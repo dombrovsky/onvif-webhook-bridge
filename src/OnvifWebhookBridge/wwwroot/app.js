@@ -147,7 +147,7 @@ function render(preserveSelection = false) {
       const s = state.cameras.find(x => x.cameraId === c.id);
       badge(a, c.enabled ? s?.state ?? 'Connecting' : 'Disabled', c.enabled && s?.state === 'Subscribed' ? 'healthy' : c.enabled ? 'attention' : '');
       node('p', `${c.enabled ? s?.state ?? 'Connecting' : 'Disabled'} · discovery contact ${s?.lastContact ?? 'none'} · event-channel contact ${s?.lastEventContact ?? 'none'} · last event ${s?.lastEvent ?? 'none'} · failures ${s?.failures ?? 0}`, a);
-      if (s?.lastFailure) node('p', `Last failure ${s.lastFailure} · ${s.failingOperation ?? 'ONVIF'}${s.failureStatus ? ` · HTTP ${s.failureStatus}` : ''} · ${s.failureSummary ?? 'Operation failed.'}`, a);
+      if (s?.lastFailure) node('p', `${s.activeFailure ? 'Active failure' : 'Most recent failure (recovered)'} ${s.lastFailure} · ${s.failingOperation ?? 'ONVIF'}${s.failureStatus ? ` · HTTP ${s.failureStatus}` : ''} · ${s.failureSummary ?? 'Operation failed.'}`, a);
       const actions = node('div', undefined, a); actions.className = 'actions';
       button('Edit camera', actions, () => editCamera(c, displayedRevision));
       button(c.enabled ? 'Disable camera' : 'Enable camera', actions, () => mutate(`cameras/${encodeURIComponent(c.id)}/enabled`, 'POST', { revision: displayedRevision, enabled: !c.enabled }));
