@@ -23,5 +23,7 @@ namespace OnvifWebhookBridge.Web
     [JsonSerializable(typeof(ExecutionStatus[]))]
     [JsonSerializable(typeof(NormalizedEvent[]))]
     [JsonSerializable(typeof(ConnectivityView))]
+    [JsonSerializable(typeof(RebootRequest))]
+    [JsonSerializable(typeof(RebootView))]
     public partial class JsonContext : JsonSerializerContext;
 }

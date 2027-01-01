@@ -214,6 +214,31 @@ namespace OnvifWebhookBridge.Web
                 }
                 finally { connectivity.Release(); }
             });
+            app.MapPost("/api/cameras/{id}/reboot", async (HttpContext c, CameraPipeline pipeline, string id) =>
+            {
+                var camera = pipeline.Cameras.SingleOrDefault(x => x.Id == id);
+                if (camera is null)
+                {
+                    c.Response.StatusCode = 404;
+                    return;
+                }
+                var request = await Body<RebootRequest>(c);
+                if (!CameraSubscriptionWorker.RebootConfirmationMatches(camera.Name, request.ConfirmCameraName))
+                {
+                    await Error(c, 400, "ConfirmationMismatch", "Type the camera name exactly to confirm this reboot.");
+                    return;
+                }
+                if (!await connectivity.WaitAsync(0, c.RequestAborted))
+                {
+                    await Error(c, 429, "Busy", "Camera maintenance action is at capacity.");
+                    return;
+                }
+                try
+                {
+                    await Json(c, await CameraSubscriptionWorker.Reboot(camera, c.RequestAborted));
+                }
+                finally { connectivity.Release(); }
+            });
         }
         private static CameraEdit Camera(CameraView v) => new(v.Id, v.Name, v.Endpoint, v.Enabled);
         private static RuleEdit Rule(RuleView v) => new(v.Match, v.Name, v.Method, v.AdditionalAttempts,

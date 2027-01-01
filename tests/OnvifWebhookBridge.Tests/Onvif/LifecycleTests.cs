@@ -11,6 +11,17 @@ namespace OnvifWebhookBridge.Tests.Onvif
     public sealed class LifecycleTests
     {
         [Fact]
+        public void RebootConfirmationIsExactAndSoapFaultTextIsNeverExposed()
+        {
+            Assert.True(CameraSubscriptionWorker.RebootConfirmationMatches("Synthetic Camera", "Synthetic Camera"));
+            Assert.False(CameraSubscriptionWorker.RebootConfirmationMatches("Synthetic Camera", "synthetic camera"));
+            var summary = CameraSubscriptionWorker.SafeFailure(new InvalidOperationException("password=seed-secret http://private.invalid"));
+            Assert.Equal("failed: ONVIF operation error", summary);
+            Assert.DoesNotContain("seed-secret", summary, StringComparison.Ordinal);
+            Assert.Equal("failed: timed out", CameraSubscriptionWorker.SafeFailure(new TimeoutException("private")));
+        }
+
+        [Fact]
         public void LeaseAndBackoffBudgetsAreBounded()
         {
             var now = DateTime.UnixEpoch;

@@ -9,26 +9,124 @@ namespace OnvifWebhookBridge.Onvif
     using System.Net;
 
     // One sequential session per supervisor entry. Reuses the phase 3 path and shared renewal adapter.
-    public sealed class CameraSubscriptionWorker(CameraPipeline pipeline, EventNormalizer normalizer, TimeProvider clock)
+    public sealed class CameraSubscriptionWorker(CameraPipeline pipeline, EventNormalizer normalizer, TimeProvider clock,
+        ILogger<CameraSubscriptionWorker> logger)
     {
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> LastLog = new(StringComparer.Ordinal);
         internal static async Task<Web.ConnectivityView> TestConnectivity(CameraConfiguration camera, CancellationToken token)
         {
             var authentication = new OnvifAuthenticationSettings(string.IsNullOrEmpty(camera.Username)
                 ? DigestAuthentication.None : DigestAuthentication.HttpDigest | DigestAuthentication.WsUsernameToken);
             using var client = new BoundedClient(camera, authentication);
             using var abort = token.Register(client.Dispose);
+            string discovery = "failed";
+            string subscribe = "not run";
+            string poll = "not run";
+            string unsubscribe = "not run";
+            string? address = null;
             try
             {
                 await Call(client.GetServicesAsync(), client, token, 10);
-                return new(true, "Reachable; event subscription is not tested.");
+                discovery = "succeeded";
+                try
+                {
+                    var subscription = await Call(client.PullPointSubscribeAsync(120), client, token, 10);
+                    address = subscription.SubscriptionReference?.Address?.Value;
+                    if (string.IsNullOrWhiteSpace(address))
+                    {
+                        subscribe = "failed: missing subscription reference";
+                    }
+                    else
+                    {
+                        subscribe = "succeeded";
+                        try
+                        {
+                            _ = await Call(client.PullPointPullMessagesAsync(address, 1, 1), client, token, 12);
+                            poll = "succeeded";
+                        }
+                        catch (Exception e) { poll = SafeFailure(e); }
+                    }
+                }
+                catch (Exception e) { subscribe = SafeFailure(e); }
             }
-            catch (Exception) { return new(false, "Connection failed or timed out."); }
+            catch (Exception e) { discovery = SafeFailure(e); }
+            finally
+            {
+                if (address is not null)
+                {
+                    using var cleanup = new BoundedClient(camera, authentication);
+                    try
+                    {
+                        await Call(cleanup.PullPointUnsubscribeAsync(address), cleanup, CancellationToken.None, 3);
+                        unsubscribe = "succeeded";
+                    }
+                    catch (Exception e) { unsubscribe = SafeFailure(e); }
+                }
+            }
+            var reachable = discovery == "succeeded" && subscribe == "succeeded" && poll == "succeeded";
+            return new(reachable, reachable ? "Event-channel probe completed." : "One or more probe steps failed.", discovery, subscribe, poll, unsubscribe);
+        }
+
+        internal static string SafeFailure(Exception error) => error is TimeoutException or TaskCanceledException
+            ? "failed: timed out" : error.GetType().Name.Contains("Fault", StringComparison.OrdinalIgnoreCase)
+                ? "failed: SOAP fault" : "failed: ONVIF operation error";
+
+        internal static string SafeFaultCode(Exception error)
+        {
+            if (error is not SharpOnvifCommon.Xml.SoapFaultException fault)
+                return "unknown";
+            var code = fault.Fault?.Subcode ?? fault.Fault?.Code;
+            if (string.IsNullOrWhiteSpace(code))
+                return "unknown";
+            var safe = new string(code.Where(c => char.IsAsciiLetterOrDigit(c) || c is ':' or '_' or '-' or '.').Take(96).ToArray());
+            return safe.Length == 0 ? "unknown" : safe;
+        }
+
+        internal static bool RebootConfirmationMatches(string cameraName, string confirmation) =>
+            string.Equals(cameraName, confirmation, StringComparison.Ordinal);
+
+        internal static async Task<Web.RebootView> Reboot(CameraConfiguration camera, CancellationToken token)
+        {
+            var authentication = new OnvifAuthenticationSettings(string.IsNullOrEmpty(camera.Username)
+                ? DigestAuthentication.None : DigestAuthentication.HttpDigest | DigestAuthentication.WsUsernameToken);
+            var settings = new OnvifClientSettings
+            {
+                Credentials = string.IsNullOrEmpty(camera.Username) ? null : new NetworkCredential(camera.Username, camera.Password),
+                Authentication = authentication,
+                Timeout = TimeSpan.FromSeconds(10),
+                MaxResponseContentBytes = 1024 * 1024,
+                Transport = HttpActionDispatcher.CreateHandler()
+            };
+            using var client = new SharpOnvifClient.DeviceMgmt.DeviceClient(camera.Endpoint, settings);
+            using var abort = token.Register(client.Dispose);
+            try
+            {
+                _ = await client.GetCapabilitiesAsync([SharpOnvifCommon.Onvif.CapabilityCategory.Device], token)
+                    .WaitAsync(TimeSpan.FromSeconds(10), token);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return new("ambiguous", "unknown", "Could not verify device capabilities; reboot was not sent.");
+            }
+            try
+            {
+                _ = await client.SystemRebootAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token);
+                return new("accepted", "unknown", "The camera accepted the reboot request; this response does not establish future support.");
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception e)
+            {
+                return e.GetType().Name.Contains("Fault", StringComparison.OrdinalIgnoreCase)
+                    ? new("rejected", "unknown", "The camera rejected the reboot request.")
+                    : new("ambiguous", "unknown", "The reboot outcome is unclear; no automatic retry was made.");
+            }
         }
 
         public async Task Run(CameraConfiguration camera, Action<CameraStatus> report, CancellationToken token)
         {
             var status = new CameraStatus(camera.Id, "Connecting");
             string? pendingCleanup = null;
+            string operation = "GetServices";
             void State(string state)
             {
                 status = status with
@@ -50,6 +148,7 @@ namespace OnvifWebhookBridge.Onvif
                     try
                     {
                         State("Connecting");
+                        operation = "GetServices";
                         await Call(client.GetServicesAsync(), client, token, 10);
                         status = status with
                         {
@@ -69,6 +168,7 @@ namespace OnvifWebhookBridge.Onvif
                             catch (Exception) { } // Already expired/removed or still unavailable: best effort only.
                             pendingCleanup = null;
                         }
+                        operation = "CreatePullPointSubscription";
                         var began = clock.GetTimestamp();
                         var subscription = await Call(client.PullPointSubscribeAsync(120), client, token, 10);
                         address = subscription.SubscriptionReference?.Address?.Value;
@@ -106,6 +206,7 @@ namespace OnvifWebhookBridge.Onvif
                                 began = clock.GetTimestamp();
                                 using var renewalDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                                 renewalDeadline.CancelAfter(TimeSpan.FromSeconds(Math.Min(10, remaining)));
+                                operation = "Renew";
                                 var renewed = await manager.RenewAsync(new RenewRequest { TerminationTime = "PT120S" }, renewalDeadline.Token);
                                 lease = SubscriptionTiming.Lease(renewed.CurrentTime, renewed.TerminationTime);
                                 leaseStarted = began;
@@ -123,11 +224,14 @@ namespace OnvifWebhookBridge.Onvif
                             }
                             var timeout = SubscriptionTiming.PollSeconds(remaining);
                             began = clock.GetTimestamp();
+                            operation = "PullMessages";
                             var batch = await Call(client.PullPointPullMessagesAsync(address, timeout, 100), client, token,
                                 Math.Min(timeout + 10, remaining));
                             status = status with
                             {
                                 LastContact = clock.GetUtcNow()
+                                ,
+                                LastEventContact = clock.GetUtcNow()
                             };
                             foreach (var notification in batch.NotificationMessage ?? [])
                             {
@@ -141,10 +245,14 @@ namespace OnvifWebhookBridge.Onvif
                             // Empty responses still establish successful contact. Repeated early faults must retain backoff.
                             if (clock.GetElapsedTime(sessionStarted) >= TimeSpan.FromSeconds(30))
                             {
+                                var recovered = status.Failures > 0;
                                 status = status with
                                 {
-                                    Failures = 0
+                                    Failures = 0,
+                                    FailureSummary = null
                                 };
+                                if (recovered)
+                                    logger.LogInformation("ONVIF recovery camera={CameraId} operation={Operation} outcome={Outcome}", camera.Id, operation, "event-poll-succeeded");
                             }
                             report(status);
                             // Validate returned timing even when expired; never silently keep the old lease.
@@ -157,13 +265,25 @@ namespace OnvifWebhookBridge.Onvif
                         }
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                    catch (Exception)
+                    catch (Exception error)
                     {
                         BridgeMetrics.SubscriptionFailures.Add(1);
                         status = status with
                         {
-                            Failures = Math.Min(status.Failures + 1, 32)
+                            Failures = Math.Min(status.Failures + 1, 32),
+                            LastFailure = clock.GetUtcNow(),
+                            FailingOperation = operation,
+                            FailureStatus = null,
+                            FailureSummary = error is TimeoutException ? "Operation timed out." : error is SharpOnvifCommon.Xml.SoapFaultException
+                                ? "SOAP fault." : "ONVIF operation failed."
                         };
+                        var now = clock.GetTimestamp();
+                        if (LastLog.AddOrUpdate(camera.Id, now, (_, previous) =>
+                            clock.GetElapsedTime(previous, now) >= TimeSpan.FromMinutes(1) ? now : previous) == now)
+                        {
+                            logger.LogWarning("ONVIF failure camera={CameraId} operation={Operation} status={HttpStatus} fault={SoapFault} category={Category}",
+                                camera.Id, operation, "unknown", SafeFaultCode(error), status.FailureSummary);
+                        }
                         State(status.Failures >= 3 ? "Error" : "Reconnecting");
                     }
                     finally
@@ -175,6 +295,7 @@ namespace OnvifWebhookBridge.Onvif
                             using var cleanup = new BoundedClient(camera, authentication);
                             try
                             {
+                                operation = "Unsubscribe";
                                 await Call(cleanup.PullPointUnsubscribeAsync(address), cleanup, CancellationToken.None, 3);
                             }
                             catch { pendingCleanup = address; }

@@ -41,5 +41,8 @@ namespace OnvifWebhookBridge.Web
                 Method, AdditionalAttempts, Url?.Edit(), Headers?.Edit(), JsonBody?.Edit(), IgnoreCertificateValidation, UrlSensitive);
         }
     }
-    public sealed record ConnectivityView(bool Reachable, string Result);
+    public sealed record ConnectivityView(bool Reachable, string Result, string Discovery = "not run",
+        string Subscribe = "not run", string Poll = "not run", string Unsubscribe = "not run");
+    public sealed record RebootRequest(string ConfirmCameraName);
+    public sealed record RebootView(string Outcome, string Support, string Message);
 }
