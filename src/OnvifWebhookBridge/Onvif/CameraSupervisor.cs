@@ -12,8 +12,9 @@ namespace OnvifWebhookBridge.Onvif
         private readonly Dictionary<string, Running> workers = new(StringComparer.Ordinal);
         private sealed record Running(CameraConfiguration Camera, CancellationTokenSource Stop, Task Task);
 
-        public CameraSupervisor(CameraPipeline pipeline, EventNormalizer normalizer, TimeProvider clock)
-            : this(pipeline, (camera, report, token) => new CameraSubscriptionWorker(pipeline, normalizer, clock).Run(camera, report, token)) { }
+        public CameraSupervisor(CameraPipeline pipeline, EventNormalizer normalizer, TimeProvider clock,
+            ILogger<CameraSubscriptionWorker> logger)
+            : this(pipeline, (camera, report, token) => new CameraSubscriptionWorker(pipeline, normalizer, clock, logger).Run(camera, report, token)) { }
 
         // External worker seam for deterministic cancellation/cleanup ordering tests.
         internal CameraSupervisor(CameraPipeline pipeline,
@@ -64,7 +65,8 @@ namespace OnvifWebhookBridge.Onvif
                         {
                             status[c.Id] = status.TryGetValue(c.Id, out var old) ? old with
                             {
-                                State = "Disabled"
+                                State = "Disabled",
+                                ActiveFailure = false
                             } : new(c.Id);
                         }
                     }

@@ -146,11 +146,13 @@ function render(preserveSelection = false) {
       const a = node('article', undefined, area); a.dataset.key = c.id; node('h3', c.name, a); node('p', c.endpoint, a);
       const s = state.cameras.find(x => x.cameraId === c.id);
       badge(a, c.enabled ? s?.state ?? 'Connecting' : 'Disabled', c.enabled && s?.state === 'Subscribed' ? 'healthy' : c.enabled ? 'attention' : '');
-      node('p', `${c.enabled ? s?.state ?? 'Connecting' : 'Disabled'} · last contact ${s?.lastContact ?? 'none'} · last event ${s?.lastEvent ?? 'none'} · failures ${s?.failures ?? 0}`, a);
+      node('p', `${c.enabled ? s?.state ?? 'Connecting' : 'Disabled'} · discovery contact ${s?.lastDiscoveryContact ?? 'none'} · worker contact ${s?.lastContact ?? 'none'} · event-channel contact ${s?.lastEventContact ?? 'none'} · last event ${s?.lastEvent ?? 'none'} · failures ${s?.failures ?? 0}`, a);
+      if (s?.lastFailure) node('p', `${s.activeFailure ? 'Active failure' : 'Most recent failure (recovered)'} ${s.lastFailure} · ${s.failingOperation ?? 'ONVIF'}${s.failureStatus ? ` · HTTP ${s.failureStatus}` : ''} · ${s.failureSummary ?? 'Operation failed.'}`, a);
       const actions = node('div', undefined, a); actions.className = 'actions';
       button('Edit camera', actions, () => editCamera(c, displayedRevision));
       button(c.enabled ? 'Disable camera' : 'Enable camera', actions, () => mutate(`cameras/${encodeURIComponent(c.id)}/enabled`, 'POST', { revision: displayedRevision, enabled: !c.enabled }));
-      button('Test connectivity', actions, async () => { const r = await api(`cameras/${encodeURIComponent(c.id)}/test`, 'POST'); feedback(`Connectivity: ${r.result}. Reachable: ${r.reachable}. This does not prove event subscription readiness.`); });
+      button('Test connectivity', actions, async () => { const r = await api(`cameras/${encodeURIComponent(c.id)}/test`, 'POST'); feedback(`Discovery: ${r.discovery ?? 'unknown'} · Subscribe: ${r.subscribe ?? 'unknown'} · Poll: ${r.poll ?? 'unknown'} · Unsubscribe: ${r.unsubscribe ?? 'unknown'}`); });
+      button('Reboot camera…', actions, async () => { const name = prompt(`Type the camera name to confirm reboot: ${c.name}`); if (name === null) return; const r = await api(`cameras/${encodeURIComponent(c.id)}/reboot`, 'POST', { revision: displayedRevision, confirmCameraName: name }); feedback(`Reboot ${r.outcome} · support ${r.support}: ${r.message}`); });
       button('Delete camera', actions, async () => { if (confirm('Delete this camera? Remove its rules first.')) await mutate(`cameras/${encodeURIComponent(c.id)}`, 'DELETE', { revision: displayedRevision }); });
     }
   } else if (state.screen === 'Rules') {

@@ -49,6 +49,16 @@ All names below are OTLP instrument names. Counters are monotonic cumulative sum
 | `bridge.dispatch.retries` | Counter | `{retry}` | None | Additional HTTP attempts actually started; excludes scheduled delays cancelled before another request. |
 | `bridge.dispatch.duration` | Histogram | `s` | `result` | Enqueue-to-terminal time for each accepted job, including queue wait, retries and queued cancellation. |
 
+### Enabled unhealthy camera alert
+
+Grafana can derive the enabled unhealthy count from `bridge.camera.count` by summing
+the `state` series for `Connecting`, `Reconnecting`, `Error`, `Stopped`, and
+`Unknown`. Exclude `Disabled`; `Subscribed` is healthy. Keep the alert aggregate and
+fire when that sum remains above zero for 15 minutes. The gauge preserves its
+existing name and state-label contract. It has no camera identity label, so the
+aggregate alert cannot identify which camera is unhealthy; use the authenticated
+Cameras page for per-camera state and failure details.
+
 TaskFlow still owns scheduling, capacity and settlement. A small per-job admission/completion handshake handles completion racing synchronous admission, without another queue or lifecycle registry. Rejection never consumes cooldown. Metrics do not depend on whether a job is still the rule's latest displayed status.
 
 ## Framework instruments and privacy

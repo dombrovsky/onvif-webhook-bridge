@@ -11,6 +11,165 @@ namespace OnvifWebhookBridge.Tests.Onvif
     public sealed class LifecycleTests
     {
         [Fact]
+        public void RebootConfirmationIsExactAndSoapFaultTextIsNeverExposed()
+        {
+            Assert.True(CameraSubscriptionWorker.RebootConfirmationMatches("Synthetic Camera", "Synthetic Camera"));
+            Assert.False(CameraSubscriptionWorker.RebootConfirmationMatches("Synthetic Camera", "synthetic camera"));
+            var summary = CameraSubscriptionWorker.SafeFailure(new InvalidOperationException("password=seed-secret http://private.invalid"));
+            Assert.Equal("failed: ONVIF operation error", summary);
+            Assert.DoesNotContain("seed-secret", summary, StringComparison.Ordinal);
+            Assert.Equal("failed: timed out", CameraSubscriptionWorker.SafeFailure(new TimeoutException("private")));
+            Assert.Equal("failed: SOAP fault", CameraSubscriptionWorker.SafeFailure(new SharpOnvifCommon.Xml.SoapFaultException("seed-secret")));
+        }
+
+        [Fact]
+        public async Task ConnectivityProbeValidatesReferencesAndAlwaysReportsCleanup()
+        {
+            Assert.Equal("http://synthetic.invalid/sub", SubscriptionReferenceValidator.Validate("http://synthetic.invalid/sub", 0));
+            Assert.Throws<InvalidOperationException>(() => SubscriptionReferenceValidator.Validate("http://synthetic.invalid/sub", 1));
+            Assert.Throws<InvalidOperationException>(() => SubscriptionReferenceValidator.Validate(null, 0));
+
+            var unsupported = new FakeProbe(new("http://synthetic.invalid/sub", 1));
+            var result = await ConnectivityProbe.Run(unsupported, default);
+            Assert.Equal("succeeded", result.Discovery);
+            Assert.Equal("failed: unsupported subscription reference", result.Subscribe);
+            Assert.Equal("not run", result.Poll);
+            Assert.Equal("succeeded", result.Unsubscribe);
+            Assert.Equal(1, unsupported.UnsubscribeCount);
+            Assert.Equal(0, unsupported.PollCount);
+
+            using var cancellation = new CancellationTokenSource();
+            var cancelledPoll = new FakeProbe(new("http://synthetic.invalid/sub", 0)) { CancelOnPoll = cancellation };
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ConnectivityProbe.Run(cancelledPoll, cancellation.Token));
+            Assert.Equal(1, cancelledPoll.UnsubscribeCount);
+
+            var cleanupFailure = new FakeProbe(new("http://synthetic.invalid/sub", 0)) { FailCleanup = true };
+            result = await ConnectivityProbe.Run(cleanupFailure, default);
+            Assert.Equal("succeeded", result.Poll);
+            Assert.Equal("failed: ONVIF operation error", result.Unsubscribe);
+        }
+
+        [Fact]
+        public async Task RebootExecutorDoesNotRetryAndReportsAcknowledgementAndAmbiguity()
+        {
+            var calls = 0;
+            using var cancellation = new CancellationTokenSource();
+            var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = RebootExecutor.Run(_ => { Interlocked.Increment(ref calls); sent.SetResult(); return new TaskCompletionSource<SharpOnvifClient.DeviceMgmt.SystemRebootResponse>().Task; },
+                static () => true,
+                cancellation.Token, TimeSpan.FromSeconds(5));
+            await sent.Task;
+            cancellation.Cancel();
+            Assert.Equal("ambiguous", (await pending).Outcome);
+            Assert.Equal(1, calls);
+
+            using var alreadyCancelled = new CancellationTokenSource();
+            alreadyCancelled.Cancel();
+            var notSent = await RebootExecutor.Run(_ => { calls++; return Task.FromResult(new SharpOnvifClient.DeviceMgmt.SystemRebootResponse()); },
+                static () => true,
+                alreadyCancelled.Token, TimeSpan.FromSeconds(1));
+            Assert.Equal("not-sent", notSent.Outcome);
+            Assert.Equal(1, calls);
+
+            var acknowledged = await RebootExecutor.Run(_ => Task.FromResult(new SharpOnvifClient.DeviceMgmt.SystemRebootResponse("Rebooting")),
+                static () => true,
+                default, TimeSpan.FromSeconds(1));
+            Assert.Equal("acknowledged", acknowledged.Outcome);
+            Assert.Contains("not verified", acknowledged.Message, StringComparison.OrdinalIgnoreCase);
+
+            var fault = await RebootExecutor.Run(_ => Task.FromException<SharpOnvifClient.DeviceMgmt.SystemRebootResponse>(
+                new SharpOnvifCommon.Xml.SoapFaultException("synthetic fault")), static () => true, default, TimeSpan.FromSeconds(1));
+            Assert.Equal("rejected", fault.Outcome);
+            var timeoutSource = new TaskCompletionSource<SharpOnvifClient.DeviceMgmt.SystemRebootResponse>();
+            var timeout = await RebootExecutor.Run(_ => timeoutSource.Task, static () => true,
+                default, TimeSpan.FromMilliseconds(20));
+            Assert.Equal("ambiguous", timeout.Outcome);
+
+            var lateFaultObserved = new TaskCompletionSource<SharpOnvifClient.DeviceMgmt.SystemRebootResponse>();
+            var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            RebootExecutor.ObserveLateFault(lateFaultObserved.Task, () => observed.TrySetResult());
+            var late = RebootExecutor.Run(_ => lateFaultObserved.Task, static () => true,
+                default, TimeSpan.FromMilliseconds(20));
+            Assert.Equal("ambiguous", (await late).Outcome);
+            lateFaultObserved.SetException(new InvalidOperationException("synthetic late fault"));
+            await observed.Task.WaitAsync(TimeSpan.FromSeconds(1));
+
+            var sends = 0;
+            var stale = await RebootExecutor.Run(_ => { sends++; return Task.FromResult(new SharpOnvifClient.DeviceMgmt.SystemRebootResponse()); },
+                static () => false, default, TimeSpan.FromSeconds(1));
+            Assert.Equal("stale", stale.Outcome);
+            Assert.Equal(0, sends);
+        }
+
+        [Fact]
+        public void RecoveryClearsActiveFailureButKeepsHistoricalDetails()
+        {
+            var failed = CameraStatusTransitions.Failed(new("synthetic-camera"), DateTimeOffset.UnixEpoch,
+                "CreatePullPointSubscription", "SOAP fault.");
+            Assert.True(failed.ActiveFailure);
+            var recovered = CameraStatusTransitions.Recovered(failed);
+            Assert.False(recovered.ActiveFailure);
+            Assert.Equal(0, recovered.Failures);
+            Assert.Equal(failed.LastFailure, recovered.LastFailure);
+            Assert.Equal("CreatePullPointSubscription", recovered.FailingOperation);
+            Assert.Equal("SOAP fault.", recovered.FailureSummary);
+        }
+
+        [Fact]
+        public void DiscoveryAndEventChannelContactRemainDistinctFromLegacyContact()
+        {
+            var initial = new CameraStatus("synthetic-camera");
+            var discovered = CameraStatusTransitions.DiscoveryContact(initial, DateTimeOffset.UnixEpoch);
+            var polled = CameraStatusTransitions.EventChannelContact(discovered, DateTimeOffset.UnixEpoch.AddMinutes(1));
+            Assert.Equal(DateTimeOffset.UnixEpoch, polled.LastDiscoveryContact);
+            Assert.Equal(DateTimeOffset.UnixEpoch.AddMinutes(1), polled.LastEventContact);
+            Assert.Equal(polled.LastEventContact, polled.LastContact);
+            var subscribed = CameraStatusTransitions.GeneralContact(discovered, DateTimeOffset.UnixEpoch.AddSeconds(30));
+            Assert.Equal(DateTimeOffset.UnixEpoch, subscribed.LastDiscoveryContact);
+            Assert.Equal(DateTimeOffset.UnixEpoch.AddSeconds(30), subscribed.LastContact);
+        }
+
+        private sealed class FakeProbe(ProbeSubscription subscription) : IConnectivityProbeClient
+        {
+            public int PollCount
+            {
+                get; private set;
+            }
+            public int UnsubscribeCount
+            {
+                get; private set;
+            }
+            public bool FailCleanup
+            {
+                get; init;
+            }
+            public CancellationTokenSource? CancelOnPoll
+            {
+                get; init;
+            }
+            public Task Discover(CancellationToken token) => Task.CompletedTask;
+            public Task<ProbeSubscription> Subscribe(CancellationToken token) => Task.FromResult(subscription);
+            public Task Poll(string address, CancellationToken token)
+            {
+                PollCount++;
+                if (CancelOnPoll is not null)
+                {
+                    CancelOnPoll.Cancel();
+                    return Task.FromCanceled(token);
+                }
+                return Task.CompletedTask;
+            }
+            public Task Unsubscribe(string address, CancellationToken token)
+            {
+                UnsubscribeCount++;
+                return FailCleanup ? Task.FromException(new InvalidOperationException("synthetic cleanup")) : Task.CompletedTask;
+            }
+            public void Dispose()
+            {
+            }
+        }
+
+        [Fact]
         public void LeaseAndBackoffBudgetsAreBounded()
         {
             var now = DateTime.UnixEpoch;

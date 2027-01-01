@@ -140,7 +140,7 @@ async function waitFor(fn, label) { const end = Date.now()+25000; while (Date.no
     await verifyFieldHelp();
     await page.getByLabel('Name',{exact:true}).fill(cameraName); await page.getByLabel('Device-service URL',{exact:true}).fill(endpoint); await page.getByLabel('Enabled',{exact:true}).check();
     await operation('Camera username',1,'synthetic-user'); await operation('Camera password',1,'synthetic-password'); await verifyFieldHelp(); await save();
-    await page.getByText(/Subscribed · last contact/).waitFor();
+    await page.getByText(/Subscribed · discovery contact/).waitFor();
     assert.equal(await page.locator('#screen svg').count(),0); assert.equal(await page.evaluate(()=>window.injected),undefined);
     // A poll must also leave the text node in place while the pointer is held to start a selection.
     const cameraHeading = await page.locator('#screen h3').elementHandle();
@@ -152,7 +152,7 @@ async function waitFor(fn, label) { const end = Date.now()+25000; while (Date.no
     assert(await cameraHeading.evaluate(heading=>heading.isConnected));
     await page.mouse.up();
     await page.evaluate(()=>getSelection().removeAllRanges());
-    await page.getByRole('button',{name:'Test connectivity',exact:true}).click(); await page.getByRole('status').filter({hasText:'Reachable: true'}).waitFor();
+    await page.getByRole('button',{name:'Test connectivity',exact:true}).click(); await page.getByRole('status').filter({hasText:'Poll: succeeded'}).waitFor();
     // Preserve credentials on an ordinary edit; stale revision cannot silently overwrite.
     await page.getByRole('button',{name:'Edit camera',exact:true}).click();
     assert.equal(await page.locator('#camera-username').inputValue(),'••••••••'); assert.equal(await page.locator('#camera-password').inputValue(),'••••••••');
@@ -345,8 +345,8 @@ async function waitFor(fn, label) { const end = Date.now()+25000; while (Date.no
     // Explicit credential clear: configured connection becomes disconnected, UI remains responsive.
     await page.getByRole('button',{name:'Edit camera',exact:true}).click(); await operation('Camera username',2); await operation('Camera password',2); await save();
     cfg=await config(); assert(!cfg.cameras[0].hasUsername&&!cfg.cameras[0].hasPassword);
-    await page.getByText(/(Reconnecting|Error).*last contact/).waitFor();
-    await page.getByRole('button',{name:'Edit camera',exact:true}).click(); await operation('Camera username',1,'synthetic-user'); await operation('Camera password',1,'synthetic-password'); await verifyFieldHelp(); await save(); await page.getByText(/Subscribed · last contact/).waitFor();
+    await page.getByText(/(Reconnecting|Error).*discovery contact/).waitFor();
+    await page.getByRole('button',{name:'Edit camera',exact:true}).click(); await operation('Camera username',1,'synthetic-user'); await operation('Camera password',1,'synthetic-password'); await verifyFieldHelp(); await save(); await page.getByText(/Subscribed · discovery contact/).waitFor();
     // Session expiry on the server clears editors and cancels polling on the next response.
     await page.locator('#screen h3').first().evaluate(heading=>{
       const range=document.createRange(); range.selectNodeContents(heading);
@@ -357,7 +357,7 @@ async function waitFor(fn, label) { const end = Date.now()+25000; while (Date.no
     await login(); await page.getByRole('button',{name:'Log out',exact:true}).click(); await page.getByRole('button',{name:'Sign in',exact:true}).waitFor(); stopped=polls; await page.waitForTimeout(3500); assert.equal(polls,stopped);
     await login();
     // Restart the disposable native fixture process, preserving its SQLite directory.
-    if(container) { execFileSync('docker',['restart',container],{stdio:'pipe'}); await page.getByRole('button',{name:'Sign in',exact:true}).waitFor(); await login(); cfg=await config(); assert.equal(cfg.rules.length,2); assert.equal(cfg.cameras.length,1); await page.getByText(/Subscribed · last contact/).waitFor(); await trigger(true); await waitFor(async()=>Number((await api('/fixture/count')).text)>=2,'restored recorder delivery'); }
+    if(container) { execFileSync('docker',['restart',container],{stdio:'pipe'}); await page.getByRole('button',{name:'Sign in',exact:true}).waitFor(); await login(); cfg=await config(); assert.equal(cfg.rules.length,2); assert.equal(cfg.cameras.length,1); await page.getByText(/Subscribed · discovery contact/).waitFor(); await trigger(true); await waitFor(async()=>Number((await api('/fixture/count')).text)>=2,'restored recorder delivery'); }
     // Separate rendering unit fixture: onvifsim does not emit arbitrary ElementItems.
     // Clone the observed event and replace only its display content; no simulated protocol claim.
     const observed=JSON.parse((await api('/api/events')).text)[0];
@@ -390,8 +390,8 @@ async function waitFor(fn, label) { const end = Date.now()+25000; while (Date.no
     await page.reload(); await page.getByRole('button',{name:'Sign in',exact:true}).waitFor(); stopped=polls; await page.waitForTimeout(3500); assert.equal(polls,stopped);
     await page.unroute('**/api/session'); await login();
     await screen('Rules'); for(let i=0;i<2;i++){await page.getByRole('button',{name:'Delete rule',exact:true}).first().click(); await waitFor(async()=>(await config()).rules.length===1-i,'rule deletion');}
-    await screen('Cameras'); await page.getByRole('button',{name:'Disable camera',exact:true}).click(); await page.getByText(/Disabled · last contact/).waitFor();
-    await page.getByRole('button',{name:'Enable camera',exact:true}).click(); await page.getByText(/Subscribed · last contact/).waitFor();
+    await screen('Cameras'); await page.getByRole('button',{name:'Disable camera',exact:true}).click(); await page.getByText(/Disabled · discovery contact/).waitFor();
+    await page.getByRole('button',{name:'Enable camera',exact:true}).click(); await page.getByText(/Subscribed · discovery contact/).waitFor();
     await page.getByRole('button',{name:'Delete camera',exact:true}).click(); await waitFor(async()=>(await config()).cameras.length===0,'camera deletion');
     assert.equal(await page.evaluate(()=>window.injected),undefined); assert.deepEqual(errors,[]);
     assert(secretWrites.length>0); assert(secretWrites.every(body=>!body.includes('••••••••')),'mask sentinels never become stored secrets');
