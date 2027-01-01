@@ -152,7 +152,7 @@ async function waitFor(fn, label) { const end = Date.now()+25000; while (Date.no
     assert(await cameraHeading.evaluate(heading=>heading.isConnected));
     await page.mouse.up();
     await page.evaluate(()=>getSelection().removeAllRanges());
-    await page.getByRole('button',{name:'Test connectivity',exact:true}).click(); await page.getByRole('status').filter({hasText:'Reachable: true'}).waitFor();
+    await page.getByRole('button',{name:'Test connectivity',exact:true}).click(); await page.getByRole('status').filter({hasText:'Poll: succeeded'}).waitFor();
     // Preserve credentials on an ordinary edit; stale revision cannot silently overwrite.
     await page.getByRole('button',{name:'Edit camera',exact:true}).click();
     assert.equal(await page.locator('#camera-username').inputValue(),'••••••••'); assert.equal(await page.locator('#camera-password').inputValue(),'••••••••');
