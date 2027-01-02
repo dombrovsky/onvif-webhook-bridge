@@ -50,9 +50,13 @@ before dispatching a release. Both stable and prerelease runs sync this text.
 The overview job uses `DOCKERHUB_USERNAME` and defaults to `DOCKERHUB_TOKEN`.
 If Docker Hub rejects the publishing token for repository metadata updates, set
 the repository Actions secret `DOCKERHUB_OVERVIEW_TOKEN` for the same account.
-The [overview action](https://github.com/peter-evans/dockerhub-description) documents
-a personal access token with read/write/delete scope and repository Admin access
-for organization repositories.
+The [overview action](https://github.com/peter-evans/dockerhub-description) requires
+a Docker Hub personal access token with **Repo Read, Write, Delete** permission.
+Use that permission only for the overview secret; Docker Hub personal-token
+repository permissions apply to all repositories the account can access and cannot
+be limited to this one repository. For an organization namespace, the token's user
+must also have Admin access to the Docker Hub repository. See Docker's
+[personal access token permissions](https://docs.docker.com/security/access-tokens/reference/#repository-permissions).
 
 If only the overview job fails after the publisher succeeded, fix the reported
 credentials or service issue and rerun the failed job. The images and GitHub
